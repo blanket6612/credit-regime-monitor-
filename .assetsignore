@@ -1,0 +1,12 @@
+백업
+백업/**
+worker
+worker/**
+README.md
+wrangler.jsonc
+.gitignore
+.assetsignore
+.git
+.git/**
+.wrangler
+.wrangler/**
