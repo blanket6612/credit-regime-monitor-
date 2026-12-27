@@ -1,6 +1,15 @@
 (function (app) {
   'use strict';
 
+  function getEffectiveProxyUrl() {
+    const configured = (app.state.apiConfig && app.state.apiConfig.proxyUrl || '').trim();
+    if (configured) return configured.replace(/\/$/, '');
+    if (typeof window !== 'undefined' && window.location && (window.location.protocol === 'http:' || window.location.protocol === 'https:')) {
+      return `${window.location.origin}/api/proxy`;
+    }
+    return '';
+  }
+
   // ===================================================================
   // 1. SERVERLESS CSV PARSER & FRED API / WORKER PROXY FETCHER
   // ===================================================================
@@ -114,8 +123,8 @@
     for (const t of app.FRED_TARGETS) {
       try {
         let endpoint = '';
-        if (proxyUrl) {
-          const base = proxyUrl.replace(/\/$/, '');
+        const base = proxyUrl ? proxyUrl.replace(/\/$/, '') : getEffectiveProxyUrl();
+        if (base) {
           endpoint = `${base}?series_id=${encodeURIComponent(t.id)}&api_key=${encodeURIComponent(apiKey)}&limit=35`;
         } else {
           endpoint = `https://api.stlouisfed.org/fred/series/observations?series_id=${t.id}&api_key=${encodeURIComponent(apiKey)}&file_type=json&sort_order=desc&limit=35`;
@@ -438,7 +447,7 @@
     if (!allowed.includes(symbol)) throw new Error(`Unsupported symbol: ${symbol}`);
 
     const ts = Date.now();
-    const configuredProxy = (app.state.apiConfig && app.state.apiConfig.proxyUrl || '').trim();
+    const proxyBase = getEffectiveProxyUrl();
     const errors = [];
 
     // Exchange code mappings: HYG is NYSE Arca (107 / 106, .AM / .N), IEF is NASDAQ (105, .OQ)
@@ -452,13 +461,12 @@
 
     const strategies = [];
 
-    // Tier 1: User-configured Cloudflare Worker proxy (if configured)
-    if (configuredProxy) {
-      const base = configuredProxy.replace(/\/$/, '');
+    // Tier 1: User-configured or built-in same-origin Cloudflare Worker proxy
+    if (proxyBase) {
       strategies.push({
         name: 'Cloudflare Worker',
         run: async () => {
-          const resp = await fetchWithTimeout(`${base}?symbol=${encodeURIComponent(symbol)}&_=${ts}`, 5000);
+          const resp = await fetchWithTimeout(`${proxyBase}?symbol=${encodeURIComponent(symbol)}&_=${ts}`, 5000);
           const json = await resp.json();
           return parseYahooChart5d(symbol, json, 'Cloudflare Worker');
         }
@@ -795,12 +803,11 @@
   }
 
   async function fetchNaverBondBoardOnce(ts) {
-    const configuredProxy = (app.state.apiConfig && app.state.apiConfig.proxyUrl || '').trim();
+    const base = getEffectiveProxyUrl();
     const naverUrl = 'https://api.stock.naver.com/marketindex/bond';
     const attempts = [];
 
-    if (configuredProxy) {
-      const base = configuredProxy.replace(/\/$/, '');
+    if (base) {
       attempts.push(async () => {
         const r = await fetchWithTimeout(`${base}?market=naver_bond&_=${ts}`, 4500);
         return r.json();
@@ -831,11 +838,10 @@
 
   async function fetchFredSingleLatestYield(seriesId, ts) {
     const apiKey = (app.state.apiConfig && app.state.apiConfig.fredApiKey || '').trim();
-    const proxyUrl = (app.state.apiConfig && app.state.apiConfig.proxyUrl || '').trim();
-    if (!apiKey || !proxyUrl) return null;
+    const base = getEffectiveProxyUrl();
+    if (!apiKey || !base) return null;
 
     try {
-      const base = proxyUrl.replace(/\/$/, '');
       const resp = await fetchWithTimeout(
         `${base}?series_id=${encodeURIComponent(seriesId)}&api_key=${encodeURIComponent(apiKey)}&limit=10&_=${ts}`,
         4500
@@ -856,11 +862,11 @@
   }
 
   async function fetchYahooYieldFallback(yahooSymbol, scaleTenxIfOver20, ts) {
-    const proxyUrl = (app.state.apiConfig && app.state.apiConfig.proxyUrl || '').trim();
+    const base = getEffectiveProxyUrl();
     const yUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooSymbol)}?interval=1d&range=1mo&_=${ts}`;
     const urls = [];
-    if (proxyUrl) {
-      urls.push(`${proxyUrl.replace(/\/$/, '')}?symbol=${encodeURIComponent(yahooSymbol)}&_=${ts}`);
+    if (base) {
+      urls.push(`${base}?symbol=${encodeURIComponent(yahooSymbol)}&_=${ts}`);
     }
     urls.push(`https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(yUrl)}`);
 
@@ -1072,9 +1078,8 @@
   }
 
   async function tryFetchVixTermViaWorker(ts) {
-    const proxyUrl = (app.state.apiConfig && app.state.apiConfig.proxyUrl || '').trim();
-    if (!proxyUrl) return null;
-    const base = proxyUrl.replace(/\/$/, '');
+    const base = getEffectiveProxyUrl();
+    if (!base) return null;
     const [rVix, rVix3m] = await Promise.all([
       fetchWithTimeout(`${base}?symbol=${encodeURIComponent('^VIX')}&_=${ts}`, 5000).then((r) => r.json()),
       fetchWithTimeout(`${base}?symbol=${encodeURIComponent('^VIX3M')}&_=${ts}`, 5000).then((r) => r.json())
